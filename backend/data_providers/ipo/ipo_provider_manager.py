@@ -98,12 +98,22 @@ class IPOProviderManager:
         rejections = []
 
         try:
-            # 1. Fetch Official NSE IPOs
-            official_ipos = nse_ipo_provider.get_all_normalized_ipos()
-            records_received = len(official_ipos)
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                f_off = pool.submit(nse_ipo_provider.get_all_normalized_ipos)
+                f_gmp = pool.submit(gmp_provider.fetch_live_gmp_table)
+                f_mst = pool.submit(gmp_provider.fetch_live_ipo_master_list)
+                official_ipos = f_off.result()
+                gmp_records = f_gmp.result()
+                try:
+                    master_ipos = f_mst.result()
+                except Exception as e_mst:
+                    logger.warning(f"Error fetching master IPO list: {e_mst}")
+                    master_ipos = []
 
-            # 2. Fetch Unofficial GMP table
-            gmp_records = gmp_provider.fetch_live_gmp_table()
+            records_received = len(official_ipos)
+            all_candidates = db.query(IPO).filter(IPO.is_demo == False).all()
+            by_symbol = {c.symbol.upper(): c for c in all_candidates if c.symbol}
 
             # Process each official IPO
             for item in official_ipos:
@@ -128,11 +138,8 @@ class IPOProviderManager:
 
                 # Find existing IPO in DB (production, is_demo=False)
                 clean_target = clean_company_name_key(company)
-                existing = None
-                if symbol:
-                    existing = db.query(IPO).filter(IPO.symbol == symbol, IPO.is_demo == False).first()
+                existing = by_symbol.get(symbol.upper()) if symbol else None
                 if not existing:
-                    all_candidates = db.query(IPO).filter(IPO.is_demo == False).all()
                     for cand in all_candidates:
                         cand_clean = clean_company_name_key(cand.company_name)
                         if cand_clean == clean_target or (len(cand_clean) > 4 and cand_clean in clean_target) or (len(clean_target) > 4 and clean_target in cand_clean):
@@ -179,6 +186,9 @@ class IPOProviderManager:
                     )
                     db.add(existing)
                     db.flush()
+                    all_candidates.append(existing)
+                    if symbol:
+                        by_symbol[symbol.upper()] = existing
                 else:
                     # Update verified fields without overwriting with None
                     existing.symbol = symbol or existing.symbol
@@ -298,7 +308,6 @@ class IPOProviderManager:
 
             # 5. Ingest multi-state IPOs from verified master issue table (Upcoming, Open, Closed, Listed)
             try:
-                master_ipos = gmp_provider.fetch_live_ipo_master_list()
                 records_received += len(master_ipos)
                 for m in master_ipos:
                     cname = m.get("company_name")
@@ -313,9 +322,8 @@ class IPOProviderManager:
                         continue
 
                     clean_key = clean_company_name_key(cname)
-                    all_cands = db.query(IPO).filter(IPO.is_demo == False).all()
                     existing = None
-                    for cand in all_cands:
+                    for cand in all_candidates:
                         cand_clean = clean_company_name_key(cand.company_name)
                         if cand_clean == clean_key or (len(cand_clean) > 4 and cand_clean in clean_key) or (len(clean_key) > 4 and clean_key in cand_clean):
                             existing = cand
@@ -392,6 +400,7 @@ class IPOProviderManager:
                         )
                         db.add(new_ipo)
                         db.flush()
+                        all_candidates.append(new_ipo)
                         existing = new_ipo
 
                     # Update subscription if provided
@@ -447,13 +456,18 @@ class IPOProviderManager:
                 listed_ipos = db.query(IPO).filter(IPO.status == "LISTED").all()
                 for lipo in listed_ipos:
                     if lipo.actual_listing_price is None or lipo.listing_day_close is None:
-                        res = listing_data_provider.get_listing_price(lipo.symbol or lipo.company_name, lipo.listing_date, db)
+                        res = listing_data_provider.get_listing_data(
+                            symbol=lipo.symbol,
+                            company_name=lipo.company_name,
+                            listing_date=lipo.listing_date,
+                            db=db
+                        )
                         if res.get("actual_listing_price") is not None and lipo.actual_listing_price is None:
                             lipo.actual_listing_price = res["actual_listing_price"]
                         if res.get("listing_day_close") is not None and lipo.listing_day_close is None:
                             lipo.listing_day_close = res["listing_day_close"]
-                        if not lipo.source_name:
-                            lipo.source_name = res.get("source") or "NSE Official Bulletin"
+                        if not lipo.source:
+                            lipo.source = res.get("source") or "NSE Official Bulletin"
                         if not lipo.last_verified_at:
                             lipo.last_verified_at = now_ist
             except Exception as e_listing:

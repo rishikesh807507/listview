@@ -106,7 +106,7 @@ def get_market_session(dt: datetime = None) -> dict:
 # Alias for testing and standard imports
 get_current_market_session = get_market_session
 
-def evaluate_freshness(timestamp) -> dict:
+def evaluate_freshness(timestamp, as_of: datetime = None) -> dict:
     """
     Evaluates freshness of a quote based on timestamp age and market hours:
       LIVE: < 2 minutes old AND within regular session
@@ -114,7 +114,12 @@ def evaluate_freshness(timestamp) -> dict:
       DELAYED: 15–60 minutes old
       STALE: > 60 minutes old
     """
-    now_ist = get_ist_now()
+    if as_of is None:
+        now_ist = get_ist_now()
+    elif as_of.tzinfo is None:
+        now_ist = IST.localize(as_of)
+    else:
+        now_ist = as_of.astimezone(IST)
     if isinstance(timestamp, (int, float)):
         ts_ist = datetime.fromtimestamp(timestamp, tz=IST)
     elif isinstance(timestamp, datetime):

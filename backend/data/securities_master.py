@@ -15,7 +15,7 @@ logger = logging.getLogger("Listview")
 NSE_SECURITIES_URL = "https://nsearchives.nseindia.com/content/equities/EQUITY_L.csv"
 LOCAL_CACHE_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "demo-data", "EQUITY_L.csv")
 
-def refresh_securities_master(db: Session) -> dict:
+def refresh_securities_master(db: Session, local_only: bool = False) -> dict:
     """
     Downloads or reads the official NSE equity master and synchronizes it into the stocks table.
     Ensures zero dependency on per-keystroke scraping.
@@ -23,26 +23,31 @@ def refresh_securities_master(db: Session) -> dict:
     csv_text = None
     source = "NSE Official Archive"
 
-    try:
-        req = urllib.request.Request(
-            NSE_SECURITIES_URL,
-            headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
-        )
-        with urllib.request.urlopen(req, timeout=8) as resp:
-            csv_text = resp.read().decode("utf-8")
-            # Cache locally
-            os.makedirs(os.path.dirname(LOCAL_CACHE_PATH), exist_ok=True)
-            with open(LOCAL_CACHE_PATH, "w", encoding="utf-8") as f:
-                f.write(csv_text)
-            logger.info("Successfully refreshed NSE securities master from online archive.")
-    except Exception as e:
-        logger.warning(f"Could not reach NSE archive directly ({e}); falling back to local cached master.")
-        if os.path.exists(LOCAL_CACHE_PATH):
-            with open(LOCAL_CACHE_PATH, "r", encoding="utf-8") as f:
-                csv_text = f.read()
-            source = "Local Cached NSE Master"
-        else:
-            return {"status": "failed", "error": str(e), "source": source}
+    if local_only and os.path.exists(LOCAL_CACHE_PATH):
+        with open(LOCAL_CACHE_PATH, "r", encoding="utf-8") as f:
+            csv_text = f.read()
+        source = "Local Cached NSE Master"
+    else:
+        try:
+            req = urllib.request.Request(
+                NSE_SECURITIES_URL,
+                headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
+            )
+            with urllib.request.urlopen(req, timeout=4) as resp:
+                csv_text = resp.read().decode("utf-8")
+                # Cache locally
+                os.makedirs(os.path.dirname(LOCAL_CACHE_PATH), exist_ok=True)
+                with open(LOCAL_CACHE_PATH, "w", encoding="utf-8") as f:
+                    f.write(csv_text)
+                logger.info("Successfully refreshed NSE securities master from online archive.")
+        except Exception as e:
+            logger.warning(f"Could not reach NSE archive directly ({e}); falling back to local cached master.")
+            if os.path.exists(LOCAL_CACHE_PATH):
+                with open(LOCAL_CACHE_PATH, "r", encoding="utf-8") as f:
+                    csv_text = f.read()
+                source = "Local Cached NSE Master"
+            else:
+                return {"status": "failed", "error": str(e), "source": source}
 
     if not csv_text:
         return {"status": "failed", "error": "Empty securities master text", "source": source}

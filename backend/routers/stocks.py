@@ -201,12 +201,14 @@ def get_stock_detail(symbol: str, db: Session = Depends(get_db)):
 
     verified_quote = market_data_service.get_stock_quote(db, clean_sym)
 
-    # If verified quote has price, update stock instance
-    if verified_quote.get("current_price") is not None:
+    # If verified quote has live/fresh price, update stock instance
+    did_update = False
+    if verified_quote.get("current_price") is not None and verified_quote.get("status") != "Cached":
         db_stock.current_price = verified_quote["current_price"]
         db_stock.change = verified_quote.get("change", db_stock.change)
         db_stock.change_percent = verified_quote.get("change_percent", db_stock.change_percent)
         db_stock.volume = verified_quote.get("volume", db_stock.volume)
+        did_update = True
 
     # Sync fundamentals from StockFundamentals if present
     fund = db.query(StockFundamentals).filter(StockFundamentals.symbol == clean_sym).first()
@@ -228,10 +230,12 @@ def get_stock_detail(symbol: str, db: Session = Depends(get_db)):
             if highs and lows:
                 db_stock.high_52w = round(max(highs), 2)
                 db_stock.low_52w = round(min(lows), 2)
+                did_update = True
 
-    db_stock.updated_at = datetime.utcnow()
-    db.commit()
-    db.refresh(db_stock)
+    if did_update:
+        db_stock.updated_at = datetime.utcnow()
+        db.commit()
+        db.refresh(db_stock)
 
     # Helper to resolve valid positive numeric metric or None (no fake 0s)
     def clean_positive(v, fallback=None):

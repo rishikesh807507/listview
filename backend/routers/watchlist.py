@@ -4,7 +4,7 @@ from typing import List, Optional
 from pydantic import BaseModel
 from backend.database import get_db
 from backend.models import Watchlist, Stock, StockPrice
-from backend.ml.stock_predictor import stock_predictor
+from backend.routers.predictions import get_cached_stock_prediction
 
 router = APIRouter(prefix="/watchlist", tags=["Watchlist"])
 
@@ -24,7 +24,7 @@ def get_watchlist(db: Session = Depends(get_db)):
             try:
                 if len(prices) >= 40:
                     candles = [{"timestamp": p.timestamp.strftime("%Y-%m-%d"), "open": p.open, "high": p.high, "low": p.low, "close": p.close, "volume": p.volume} for p in prices]
-                    p_res = stock_predictor.train_and_predict(candles)
+                    p_res = get_cached_stock_prediction(stock.symbol, candles)
                     if isinstance(p_res, dict) and "error" not in p_res:
                         pred_snippet = {
                             "positive_prob": p_res.get("positive_prob"),

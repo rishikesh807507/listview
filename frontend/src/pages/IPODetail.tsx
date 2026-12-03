@@ -128,13 +128,22 @@ export const IPODetail: React.FC = () => {
     ipo, 
     timeline = [], 
     documents = [], 
-    subscription, 
+    subscription: rawSubscription, 
     subscription_history = [], 
     gmp_history = [], 
     financials, 
     ai_prediction, 
     disclaimers 
   } = data;
+
+  const subscription = rawSubscription ?? {
+    qib: ipo.subscription_qib,
+    nii: ipo.subscription_nii,
+    retail: ipo.subscription_retail,
+    employee: ipo.subscription_employee,
+    total: ipo.subscription_total,
+    captured_at: ipo.subscription_as_of,
+  };
 
   const hasGmp = ipo.gmp !== null && ipo.gmp !== undefined;
   const isGmpPositive = hasGmp && ipo.gmp >= 0;

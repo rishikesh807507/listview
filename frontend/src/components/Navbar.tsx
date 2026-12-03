@@ -1,20 +1,58 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { 
-  TrendingUp, Search, Moon, Sun, Laptop, Menu, X, 
+  TrendingUp, Moon, Sun, Laptop, Menu, X, 
   Layers, PieChart, ShieldAlert, BarChart2, Briefcase, 
   PlayCircle, Sliders, Filter, Newspaper, Bookmark,
-  ShieldCheck, RefreshCw, Sparkles, Settings as SettingsIcon
+  ShieldCheck, Sparkles, Settings as SettingsIcon, Clock
 } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext';
 import { SearchableStockSelector } from './SearchableStockSelector';
 
+function getISTClock(): string {
+  try {
+    return new Intl.DateTimeFormat('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    }).format(new Date()) + ' IST';
+  } catch {
+    return 'IST';
+  }
+}
+
 export const Navbar: React.FC = () => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [themeDropdownOpen, setThemeDropdownOpen] = useState(false);
+  const [istTime, setIstTime] = useState<string>(() => getISTClock());
+  const searchWrapperRef = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
   const location = useLocation();
-  const { theme, setTheme, isDark } = useTheme();
+  const { theme, setTheme } = useTheme();
+
+  useEffect(() => {
+    const id = setInterval(() => setIstTime(getISTClock()), 30000);
+    return () => clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      const isInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        const trigger = searchWrapperRef.current?.querySelector('div[class*="cursor-pointer"]') as HTMLElement | null;
+        trigger?.click();
+      } else if (!isInput && e.key === '/') {
+        e.preventDefault();
+        const trigger = searchWrapperRef.current?.querySelector('div[class*="cursor-pointer"]') as HTMLElement | null;
+        trigger?.click();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const navLinks = [
     { path: '/', label: 'Dashboard', icon: BarChart2 },
@@ -55,20 +93,29 @@ export const Navbar: React.FC = () => {
           </div>
 
           {/* Quick Search Autocomplete Bar */}
-          <div className="hidden md:block w-72">
-            <SearchableStockSelector
-              value=""
-              onChange={(sym) => {
-                if (sym) {
-                  navigate(`/stocks/${sym.toUpperCase()}`);
-                }
-              }}
-              placeholder="Search ticker (e.g. RELIANCE, TCS)..."
-            />
+          <div className="hidden md:flex items-center gap-2 flex-1 max-w-sm mx-4" ref={searchWrapperRef}>
+            <div className="relative flex-1">
+              <SearchableStockSelector
+                value=""
+                onChange={(sym) => {
+                  if (sym) {
+                    navigate(`/stocks/${sym.toUpperCase()}`);
+                  }
+                }}
+                placeholder="Search NSE/BSE ticker (press /)..."
+              />
+            </div>
+            <kbd className="hidden lg:inline-flex items-center px-1.5 py-0.5 text-[10px] font-semibold text-slate-400 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded">
+              Ctrl+K
+            </kbd>
           </div>
 
-          {/* Controls: Theme Toggle, Settings & Mobile Menu */}
+          {/* Controls: IST Clock, Theme Toggle, Settings & Mobile Menu */}
           <div className="flex items-center gap-1.5">
+            <div className="hidden lg:flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-100/80 dark:bg-slate-800/80 text-[11px] font-medium text-slate-600 dark:text-slate-300 tabular-nums mr-1">
+              <Clock className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+              <span>{istTime}</span>
+            </div>
             {/* Theme Toggle Dropdown */}
             <div className="relative">
               <button

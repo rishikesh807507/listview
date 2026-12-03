@@ -4,6 +4,8 @@ Fetches verified live quotes and historical OHLCV data using public community fe
 Validates payloads through DataValidator and enforces exact mathematical change calculations.
 """
 import logging
+import threading
+import time
 from typing import Dict, Any, Optional, List
 from datetime import datetime
 import httpx
@@ -24,25 +26,42 @@ class StockDataProvider:
             ("https://query1.finance.yahoo.com/v8/finance/chart", "NSE Public Feed via Yahoo Finance"),
             ("https://query2.finance.yahoo.com/v8/finance/chart", "NSE Public Feed via Yahoo Query2")
         ]
-        self._client = httpx.Client(timeout=2.5, headers=self.headers, limits=httpx.Limits(max_keepalive_connections=5, max_connections=15))
+        self._timeout = httpx.Timeout(2.0, connect=1.2)
+        self._local = threading.local()
+        self._quote_cache: Dict[str, tuple[float, Dict[str, Any]]] = {}
+        self._hist_cache: Dict[tuple[str, str, str], tuple[float, List[Dict[str, Any]]]] = {}
+        self._cache_lock = threading.Lock()
+        self._quote_ttl = 45.0
+        self._hist_ttl = 120.0
 
     def _get_client(self) -> httpx.Client:
-        if self._client.is_closed:
-            self._client = httpx.Client(timeout=2.5, headers=self.headers, limits=httpx.Limits(max_keepalive_connections=5, max_connections=15))
-        return self._client
+        client = getattr(self._local, "client", None)
+        if client is None or client.is_closed:
+            client = httpx.Client(
+                timeout=self._timeout,
+                headers=self.headers,
+                limits=httpx.Limits(max_keepalive_connections=5, max_connections=15)
+            )
+            self._local.client = client
+        return client
 
     def get_quote(self, symbol: str) -> Optional[Dict[str, Any]]:
         """
-        Fetches live quote for an equity symbol (e.g., RELIANCE, TCS) with fast fallback.
+        Fetches live quote for an equity symbol (e.g., RELIANCE, TCS) with fast fallback and short TTL cache.
         """
         meta = symbol_mapper.get_equity_meta(symbol)
         if not meta:
             logger.warning(f"Unregistered equity requested: {symbol}")
             return None
 
-        yahoo_sym = meta["yahoo_symbol"]
-        clean_sym = yahoo_sym.replace("%5E", "^")
+        cache_key = meta["symbol"]
+        now = time.monotonic()
+        with self._cache_lock:
+            cached = self._quote_cache.get(cache_key)
+            if cached and (now - cached[0]) < self._quote_ttl:
+                return cached[1]
 
+        yahoo_sym = meta["yahoo_symbol"]
         client = self._get_client()
         for base_url, source_name in self.endpoints:
             url = f"{base_url}/{yahoo_sym}?interval=1d&range=5d"
@@ -72,6 +91,8 @@ class StockDataProvider:
 
                             is_valid, validated_data, error = data_validator.validate_and_compute_quote(raw_payload, is_index=False)
                             if is_valid:
+                                with self._cache_lock:
+                                    self._quote_cache[cache_key] = (time.monotonic(), validated_data)
                                 return validated_data
                             else:
                                 logger.warning(f"Validation rejected {symbol}: {error}")
@@ -101,15 +122,28 @@ class StockDataProvider:
         if not meta:
             return []
 
-        yahoo_sym = meta["yahoo_symbol"]
-        url = f"{self.base_url}/{yahoo_sym}?interval={interval}&range={period}"
+        cache_key = (meta["symbol"], period, interval)
+        now = time.monotonic()
+        with self._cache_lock:
+            cached = self._hist_cache.get(cache_key)
+            if cached and (now - cached[0]) < self._hist_ttl:
+                return cached[1]
 
-        try:
-            with httpx.Client(timeout=10.0, headers=self.headers) as client:
-                resp = client.get(url)
-                if resp.status_code == 200:
+        yahoo_sym = meta["yahoo_symbol"]
+        is_intraday = interval in ["5m", "15m", "30m", "1h", "60m"]
+
+        for base_url, _ in self.endpoints:
+            url = f"{base_url}/{yahoo_sym}?interval={interval}&range={period}"
+            try:
+                with httpx.Client(timeout=httpx.Timeout(4.0, connect=1.5), headers=self.headers) as client:
+                    resp = client.get(url)
+                    if resp.status_code != 200:
+                        continue
                     data = resp.json()
-                    result = data.get("chart", {}).get("result", [{}])[0]
+                    result_list = data.get("chart", {}).get("result") or []
+                    if not result_list:
+                        continue
+                    result = result_list[0]
                     timestamps = result.get("timestamp", [])
                     indicators = result.get("indicators", {}).get("quote", [{}])[0]
                     opens = indicators.get("open", [])
@@ -120,7 +154,6 @@ class StockDataProvider:
 
                     candles = []
                     seen_times = set()
-                    is_intraday = interval in ["5m", "15m", "30m", "1h", "60m"]
 
                     for i in range(len(timestamps)):
                         if (
@@ -142,7 +175,6 @@ class StockDataProvider:
                             if o <= 0 or h <= 0 or l <= 0 or c <= 0:
                                 continue
 
-                            # Ensure mathematically valid OHLC bounds
                             h = max(h, o, c)
                             l = min(l, o, c)
 
@@ -170,11 +202,13 @@ class StockDataProvider:
                                 "volume": round(v, 2)
                             })
 
-                    # Ensure strictly chronological ordering
                     candles.sort(key=lambda x: x["time"])
-                    return candles
-        except Exception as e:
-            logger.warning(f"Failed to fetch historical data for {symbol} ({period}, {interval}): {e}")
+                    if candles:
+                        with self._cache_lock:
+                            self._hist_cache[cache_key] = (time.monotonic(), candles)
+                        return candles
+            except Exception as e:
+                logger.debug(f"Failed to fetch historical data for {symbol} ({period}, {interval}) on {base_url}: {e}")
 
         return []
 

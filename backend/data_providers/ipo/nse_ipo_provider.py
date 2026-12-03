@@ -26,7 +26,7 @@ class NSEIPOProvider:
             "Accept-Language": "en-US,en;q=0.9",
             "Referer": "https://www.nseindia.com/market-data/initial-public-offerings-ipo",
         }
-        self.timeout = 10.0
+        self.timeout = httpx.Timeout(4.0, connect=2.0)
 
     def parse_nse_date(self, date_str: Optional[str]) -> Optional[datetime]:
         """Parses NSE date format like '30-Sep-2026' into localized datetime."""
@@ -53,44 +53,63 @@ class NSEIPOProvider:
             return nums[0], nums[0]
         return None, None
 
-    def fetch_current_issues(self) -> List[Dict[str, Any]]:
+    def fetch_current_issues(self, client: Optional[httpx.Client] = None) -> List[Dict[str, Any]]:
         """Fetches active / currently open IPO issues from NSE."""
         url = "https://www.nseindia.com/api/ipo-current-issue"
         try:
-            with httpx.Client(headers=self.headers, timeout=self.timeout, follow_redirects=True) as client:
+            if client is not None:
                 resp = client.get(url)
                 if resp.status_code == 200:
                     data = resp.json()
                     if isinstance(data, list):
                         return data
+            else:
+                with httpx.Client(headers=self.headers, timeout=self.timeout, follow_redirects=True) as c:
+                    resp = c.get(url)
+                    if resp.status_code == 200:
+                        data = resp.json()
+                        if isinstance(data, list):
+                            return data
         except Exception as e:
             logger.warning(f"Failed to fetch NSE current IPO issues: {e}")
         return []
 
-    def fetch_upcoming_issues(self) -> List[Dict[str, Any]]:
+    def fetch_upcoming_issues(self, client: Optional[httpx.Client] = None) -> List[Dict[str, Any]]:
         """Fetches forthcoming / announced IPO issues from NSE."""
         url = "https://www.nseindia.com/api/all-upcoming-issues?category=ipo"
         try:
-            with httpx.Client(headers=self.headers, timeout=self.timeout, follow_redirects=True) as client:
+            if client is not None:
                 resp = client.get(url)
                 if resp.status_code == 200:
                     data = resp.json()
                     if isinstance(data, list):
                         return data
+            else:
+                with httpx.Client(headers=self.headers, timeout=self.timeout, follow_redirects=True) as c:
+                    resp = c.get(url)
+                    if resp.status_code == 200:
+                        data = resp.json()
+                        if isinstance(data, list):
+                            return data
         except Exception as e:
             logger.warning(f"Failed to fetch NSE upcoming IPO issues: {e}")
         return []
 
-    def fetch_issue_detail(self, symbol: str) -> Optional[Dict[str, Any]]:
+    def fetch_issue_detail(self, symbol: str, client: Optional[httpx.Client] = None) -> Optional[Dict[str, Any]]:
         """Fetches detailed bidding, category-wise subscription, and demand graph from NSE."""
         if not symbol:
             return None
         url = f"https://www.nseindia.com/api/ipo-detail?symbol={symbol.strip()}"
         try:
-            with httpx.Client(headers=self.headers, timeout=self.timeout, follow_redirects=True) as client:
+            if client is not None:
                 resp = client.get(url)
                 if resp.status_code == 200:
                     return resp.json()
+            else:
+                with httpx.Client(headers=self.headers, timeout=self.timeout, follow_redirects=True) as c:
+                    resp = c.get(url)
+                    if resp.status_code == 200:
+                        return resp.json()
         except Exception as e:
             logger.warning(f"Failed to fetch NSE IPO detail for {symbol}: {e}")
         return None
@@ -100,8 +119,14 @@ class NSEIPOProvider:
         Fetches, validates, and normalizes all official NSE IPOs.
         Never fabricates missing values; returns real verified exchange data.
         """
-        current_issues = self.fetch_current_issues()
-        upcoming_issues = self.fetch_upcoming_issues()
+        with httpx.Client(headers=self.headers, timeout=self.timeout, follow_redirects=True) as client:
+            current_issues = self.fetch_current_issues(client=client)
+            upcoming_issues = self.fetch_upcoming_issues(client=client)
+            detail_map: Dict[str, Optional[Dict[str, Any]]] = {}
+            for item in current_issues:
+                sym = (item.get("symbol") or "").strip().upper()
+                if sym and sym not in detail_map:
+                    detail_map[sym] = self.fetch_issue_detail(sym, client=client)
 
         combined_by_symbol: Dict[str, Dict[str, Any]] = {}
 
@@ -178,7 +203,7 @@ class NSEIPOProvider:
             # Detailed category subscription if symbol is available
             sub_payload = None
             if sym:
-                detail = self.fetch_issue_detail(sym)
+                detail = detail_map.get(sym)
                 if detail and "bidDetails" in detail:
                     qib_val = 0.0
                     nii_val = 0.0

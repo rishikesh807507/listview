@@ -52,6 +52,8 @@ coverage.xml
 *.sqlite3
 market.db
 *.db-journal
+*.db-wal
+*.db-shm
 
 # --- Secrets and Environment Configuration ---
 # NEVER commit credentials, tokens, or environment secrets

@@ -76,11 +76,11 @@ class StockPredictor:
         
         # Classifier for direction
         if self.model_type == "XGBoost" and HAS_XGBOOST:
-            clf = xgb.XGBClassifier(n_estimators=60, max_depth=3, learning_rate=0.05, eval_metric="logloss", random_state=42)
-            reg = xgb.XGBRegressor(n_estimators=60, max_depth=3, learning_rate=0.05, random_state=42)
+            clf = xgb.XGBClassifier(n_estimators=45, max_depth=3, learning_rate=0.05, eval_metric="logloss", random_state=42)
+            reg = xgb.XGBRegressor(n_estimators=45, max_depth=3, learning_rate=0.05, random_state=42)
         else:
-            clf = RandomForestClassifier(n_estimators=80, max_depth=4, min_samples_split=6, random_state=42)
-            reg = GradientBoostingRegressor(n_estimators=60, max_depth=3, learning_rate=0.05, random_state=42)
+            clf = RandomForestClassifier(n_estimators=45, max_depth=4, min_samples_split=6, random_state=42)
+            reg = GradientBoostingRegressor(n_estimators=40, max_depth=3, learning_rate=0.05, random_state=42)
 
         # Walk-forward validation
         for train_idx, test_idx in tscv.split(X):

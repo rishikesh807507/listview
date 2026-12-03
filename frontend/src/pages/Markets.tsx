@@ -1,31 +1,43 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import { Link } from 'react-router-dom';
-import { TrendingUp, TrendingDown, Activity, ArrowUpRight, ArrowDownRight, Layers } from 'lucide-react';
+import { TrendingUp, TrendingDown, Activity, ArrowUpRight, ArrowDownRight, RefreshCw, AlertTriangle } from 'lucide-react';
 import { fetchMarketOverview } from '../api/client';
 import { StatusBadge } from '../components/StatusBadge';
 
 export const Markets: React.FC = () => {
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState<boolean>(true);
+  const [refreshing, setRefreshing] = useState<boolean>(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const load = useCallback(async (isManual = false) => {
+    if (isManual) setRefreshing(true);
+    try {
+      const res = await fetchMarketOverview();
+      setData(res);
+      setErrorMsg(null);
+    } catch (e) {
+      console.error(e);
+      setErrorMsg("Unable to fetch market overview right now. Please retry.");
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, []);
 
   useEffect(() => {
-    const load = async () => {
-      try {
-        const res = await fetchMarketOverview();
-        setData(res);
-      } catch (e) {
-        console.error(e);
-      } finally {
-        setLoading(false);
-      }
-    };
-    load();
-  }, []);
+    load(false);
+  }, [load]);
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center min-h-[50vh]">
-        <div className="w-8 h-8 border-3 border-emerald-600 border-t-transparent rounded-full animate-spin"></div>
+      <div className="space-y-6 animate-pulse">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 h-24" />
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+          {[...Array(5)].map((_, i) => (
+            <div key={i} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 h-36" />
+          ))}
+        </div>
       </div>
     );
   }
@@ -51,12 +63,34 @@ export const Markets: React.FC = () => {
             Tracking Indian benchmark indices, sectoral movements, market breadth, and liquidity leaders.
           </p>
         </div>
-        <StatusBadge 
-          status={data?.data_status || 'Live Community'} 
-          source={data?.source || 'NSE/BSE Public Feed'} 
-          lastUpdated={data?.as_of_timestamp || data?.updated_at} 
-        />
+        <div className="flex items-center gap-2.5">
+          <StatusBadge 
+            status={data?.data_status || 'Cached'} 
+            source={data?.source || 'NSE/BSE Public Feed'} 
+            lastUpdated={data?.as_of_timestamp || data?.updated_at} 
+          />
+          <button
+            onClick={() => load(true)}
+            disabled={refreshing}
+            className="px-3 py-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+            <span>{refreshing ? 'Refreshing...' : 'Refresh'}</span>
+          </button>
+        </div>
       </div>
+
+      {errorMsg && (
+        <div className="bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300 px-4 py-3 rounded-xl text-xs flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>{errorMsg}</span>
+          </div>
+          <button onClick={() => load(true)} className="px-3 py-1 bg-amber-600 text-white rounded-md font-semibold">
+            Retry
+          </button>
+        </div>
+      )}
 
       {/* Indices Grid - Compliant with Section 16 & Section 9 */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
@@ -84,27 +118,34 @@ export const Markets: React.FC = () => {
             }
 
             return (
-              <div key={indexName} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 shadow-xs hover:border-emerald-300 dark:hover:border-emerald-700 transition-all flex flex-col justify-between">
+              <div
+                key={indexName}
+                className={`bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 border-t-2 ${
+                  isUp ? 'border-t-emerald-500' : 'border-t-rose-500'
+                } rounded-xl p-4 shadow-xs hover:shadow-md hover:border-emerald-300 dark:hover:border-emerald-700 transition-all flex flex-col justify-between`}
+              >
                 <div>
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-bold text-slate-800 dark:text-slate-200 block truncate">{indexName}</span>
                     <span className={`text-[10px] font-semibold px-1.5 py-0.5 rounded ${
-                      idx.status === 'Verified' ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
+                      idx.status === 'Verified' || idx.status === 'Live' ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
                     }`}>
                       {idx.status || 'Verified'}
                     </span>
                   </div>
-                  <div className="text-xl font-extrabold text-slate-900 dark:text-white mt-1.5">
+                  <div className="text-xl font-extrabold text-slate-900 dark:text-white mt-1.5 tabular-nums">
                     ₹{price.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </div>
-                  <div className={`flex items-center gap-1 text-xs font-bold mt-1 ${isUp ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
+                  <div className={`flex items-center gap-1 text-xs font-bold mt-1 tabular-nums ${isUp ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
                     {isUp ? <ArrowUpRight className="w-4 h-4 shrink-0" /> : <ArrowDownRight className="w-4 h-4 shrink-0" />}
                     <span>{isUp ? '+' : ''}{Number(idx.change).toFixed(2)} ({isUp ? '+' : ''}{Number(idx.change_percent).toFixed(2)}%)</span>
                   </div>
                 </div>
 
                 <div className="mt-3 pt-2 border-t border-slate-100 dark:border-slate-800 text-[10px] text-slate-400 space-y-0.5">
-                  <div className="truncate"><span className="text-slate-500 dark:text-slate-400 font-medium">Source:</span> {idx.source || 'NSE Public Feed'}</div>
+                  {idx.previous_close && (
+                    <div className="truncate tabular-nums"><span className="text-slate-500 dark:text-slate-400 font-medium">Prev Close:</span> ₹{Number(idx.previous_close).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+                  )}
                   <div className="truncate"><span className="text-slate-500 dark:text-slate-400 font-medium">Updated:</span> {idx.timestamp}</div>
                 </div>
               </div>
@@ -203,6 +244,46 @@ export const Markets: React.FC = () => {
               ))
             )}
           </div>
+        </div>
+      </div>
+
+      {/* Market Breadth & 52W Summary Bar */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 shadow-xs space-y-4 text-xs">
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-4 tabular-nums">
+          <div>
+            <span className="text-[10px] text-slate-400 uppercase font-bold tracking-wider block">Advances</span>
+            <span className="text-lg font-extrabold text-emerald-600 dark:text-emerald-400">{stats.advances ?? 0}</span>
+          </div>
+          <div>
+            <span className="text-[10px] text-slate-400 uppercase font-bold tracking-wider block">Declines</span>
+            <span className="text-lg font-extrabold text-rose-600 dark:text-rose-400">{stats.declines ?? 0}</span>
+          </div>
+          <div>
+            <span className="text-[10px] text-slate-400 uppercase font-bold tracking-wider block">A/D Ratio</span>
+            <span className="text-lg font-extrabold text-slate-900 dark:text-white">{stats.advance_decline_ratio ?? '1.0'}</span>
+          </div>
+          <div>
+            <span className="text-[10px] text-slate-400 uppercase font-bold tracking-wider block">52W Highs</span>
+            <span className="text-lg font-extrabold text-emerald-600 dark:text-emerald-400">{stats.highs_52w ?? 0}</span>
+          </div>
+          <div>
+            <span className="text-[10px] text-slate-400 uppercase font-bold tracking-wider block">52W Lows</span>
+            <span className="text-lg font-extrabold text-rose-600 dark:text-rose-400">{stats.lows_52w ?? 0}</span>
+          </div>
+        </div>
+        <div className="w-full h-2 bg-slate-100 dark:bg-slate-800 rounded-full flex overflow-hidden">
+          <div
+            style={{ width: `${((stats.advances ?? 0) / Math.max(1, (stats.advances ?? 0) + (stats.declines ?? 0) + (stats.unchanged ?? 0))) * 100}%` }}
+            className="bg-emerald-500"
+          />
+          <div
+            style={{ width: `${((stats.unchanged ?? 0) / Math.max(1, (stats.advances ?? 0) + (stats.declines ?? 0) + (stats.unchanged ?? 0))) * 100}%` }}
+            className="bg-slate-300 dark:bg-slate-600"
+          />
+          <div
+            style={{ width: `${((stats.declines ?? 0) / Math.max(1, (stats.advances ?? 0) + (stats.declines ?? 0) + (stats.unchanged ?? 0))) * 100}%` }}
+            className="bg-rose-500"
+          />
         </div>
       </div>
     </div>

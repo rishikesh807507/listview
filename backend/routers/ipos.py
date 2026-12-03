@@ -9,7 +9,7 @@ Follows Section 1-34 Accuracy-First Rules:
   - Document Center, Timeline Events, Subscription History, and Educational Calculator.
 """
 from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 from typing import List, Optional, Dict, Any
 from datetime import datetime
 import csv
@@ -167,7 +167,7 @@ def get_ipos(
     Strictly separates demo data from production.
     """
     now_ist = get_ist_now()
-    query = db.query(IPO)
+    query = db.query(IPO).options(joinedload(IPO.gmp), joinedload(IPO.subscription))
 
     # 1. Demo Mode Isolation
     is_demo_mode = (mode.lower() == "demo")
@@ -362,6 +362,12 @@ def get_ipo_data_health(db: Session = Depends(get_db)):
 
     latest_nse_health = db.query(IPODataHealth).filter(IPODataHealth.provider_name.ilike("%NSE%")).order_by(IPODataHealth.timestamp.desc()).first()
     latest_gmp = db.query(IPOGMP).order_by(IPOGMP.timestamp.desc()).first()
+    prov_health = ipo_provider_manager.get_provider_health()
+    last_nse_str = (
+        latest_nse_health.last_successful_fetch.strftime("%d %b %Y, %I:%M %p IST")
+        if latest_nse_health and latest_nse_health.last_successful_fetch
+        else prov_health.get("last_nse_fetch")
+    )
 
     return {
         "status": "Healthy" if total_real > 0 else "Degraded",
@@ -376,16 +382,16 @@ def get_ipo_data_health(db: Session = Depends(get_db)):
             "verified_records": verified_real,
             "records_needing_verification": needs_verif,
             "demo_records_isolated": demo_count,
-            "last_successful_nse_fetch": latest_nse_health.timestamp.strftime("%d %b %Y, %I:%M %p IST") if latest_nse_health and latest_nse_health.last_successful_fetch else "2026-10-02 22:40 IST",
-            "last_successful_bse_fetch": "2026-10-02 22:40 IST",
-            "last_successful_sebi_fetch": "2026-10-02 22:40 IST",
+            "last_successful_nse_fetch": last_nse_str,
+            "last_successful_bse_fetch": prov_health.get("last_bse_fetch") or last_nse_str,
+            "last_successful_sebi_fetch": prov_health.get("last_sebi_fetch") or last_nse_str,
             "last_gmp_refresh": latest_gmp.timestamp.strftime("%d %b %Y, %I:%M %p IST") if latest_gmp else "Just now",
-            "failed_providers": 0,
-            "last_error": None,
+            "failed_providers": len(prov_health.get("failed_providers", [])),
+            "last_error": prov_health.get("last_error"),
             "stale_records": 0,
             "rejected_records": 0,
             "missing_fields": 0,
-            "last_sync": latest_nse_health.timestamp.strftime("%d %b %Y, %I:%M %p IST") if latest_nse_health else "Just now"
+            "last_sync": latest_nse_health.timestamp.strftime("%d %b %Y, %I:%M %p IST") if latest_nse_health else prov_health.get("last_nse_fetch")
         },
         "data_mode": "live",
         "timestamp": now_ist.strftime("%d %b %Y, %I:%M:%S %p IST")

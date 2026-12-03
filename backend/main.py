@@ -1,4 +1,5 @@
 import logging
+import threading
 from datetime import datetime
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
@@ -6,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from backend.config import settings
-from backend.database import engine, Base, SessionLocal
+from backend.database import engine, Base, SessionLocal, ensure_schema_compatibility
 from backend.models import Stock, IndexQuote
 from seed_database import seed as seed_db
 
@@ -32,10 +33,34 @@ import asyncio
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger("Listview")
 
+def _warmup_caches_background():
+    """Pre-warms market overview and ML prediction caches concurrently without blocking server startup."""
+    def _warm_market():
+        db = SessionLocal()
+        try:
+            from backend.data.market_data_service import market_data_service
+            market_data_service.get_market_overview(db)
+        except Exception as e:
+            logger.debug(f"Background market overview warmup skipped: {e}")
+        finally:
+            db.close()
+
+    def _warm_preds():
+        try:
+            from backend.routers.predictions import warm_predictions_cache
+            warm_predictions_cache()
+        except Exception as e:
+            logger.debug(f"Background predictions warmup skipped: {e}")
+
+    threading.Thread(target=_warm_market, daemon=True, name="WarmupMarket").start()
+    threading.Thread(target=_warm_preds, daemon=True, name="WarmupPredictions").start()
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Startup: ensure tables exist and seed demo data if fresh
+    # Startup: ensure tables exist, migrate legacy SQLite constraints, and seed baseline data quickly
     Base.metadata.create_all(bind=engine)
+    ensure_schema_compatibility()
     db = SessionLocal()
     try:
         count = db.query(Stock).count()
@@ -48,23 +73,16 @@ async def lifespan(app: FastAPI):
             count = db.query(Stock).count()
 
         if count < 50:
-            logger.info("Initializing securities master from official exchange dataset...")
+            logger.info("Initializing securities master from local exchange dataset...")
             from backend.data.securities_master import refresh_securities_master
-            refresh_securities_master(db)
-
-        # Ensure index quotes cache is populated from verified public feeds
-        idx_count = db.query(IndexQuote).count()
-        if idx_count == 0:
-            logger.info("Zero index quotes in cache; executing initial verified index synchronization...")
-            from backend.sync.scheduler import sync_indices
-            try:
-                sync_indices(db)
-            except Exception as e:
-                logger.warning(f"Initial index sync error: {e}")
+            refresh_securities_master(db, local_only=True)
     finally:
         db.close()
 
-    # Start automated background synchronization engine
+    # Warm caches in background thread immediately so first dashboard load is near-instant
+    threading.Thread(target=_warmup_caches_background, daemon=True, name="StartupCacheWarmup").start()
+
+    # Start automated non-blocking background synchronization engine
     worker_task = asyncio.create_task(background_sync_worker(interval_seconds=86400))
     yield
     worker_task.cancel()

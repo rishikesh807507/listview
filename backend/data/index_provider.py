@@ -4,6 +4,8 @@ Fetches verified live quotes for NIFTY 50, SENSEX, NIFTY BANK, NIFTY IT, and NIF
 Zero paid APIs. Validates mathematical change and previous close.
 """
 import logging
+import threading
+import time
 from typing import Dict, Any, Optional, List
 from datetime import datetime
 import httpx
@@ -28,20 +30,19 @@ class IndexProvider:
             ("https://query1.finance.yahoo.com/v8/finance/chart", "NSE/BSE Public Feed via Yahoo Finance"),
             ("https://query2.finance.yahoo.com/v8/finance/chart", "NSE/BSE Public Feed via Yahoo Query2")
         ]
-        self._client = httpx.Client(
-            timeout=3.5,
-            headers=self.headers,
-            limits=httpx.Limits(max_keepalive_connections=5, max_connections=10)
-        )
+        self._timeout = httpx.Timeout(2.5, connect=1.5)
+        self._local = threading.local()
 
     def _get_client(self) -> httpx.Client:
-        if self._client.is_closed:
-            self._client = httpx.Client(
-                timeout=3.5,
+        client = getattr(self._local, "client", None)
+        if client is None or client.is_closed:
+            client = httpx.Client(
+                timeout=self._timeout,
                 headers=self.headers,
-                limits=httpx.Limits(max_keepalive_connections=5, max_connections=10)
+                limits=httpx.Limits(max_keepalive_connections=4, max_connections=8)
             )
-        return self._client
+            self._local.client = client
+        return client
 
     def get_index_quote(self, index_name: str) -> Optional[Dict[str, Any]]:
         """
@@ -58,38 +59,36 @@ class IndexProvider:
 
         client = self._get_client()
         for base_url, source_name in self.endpoints:
-            # Try with unencoded symbol, then with encoded if needed
-            for sym in [clean_sym, yahoo_sym]:
-                url = f"{base_url}/{sym}?interval=1d&range=5d"
-                try:
-                    resp = client.get(url)
-                    if resp.status_code == 200:
-                        data = resp.json()
-                        chart_result = data.get("chart", {}).get("result")
-                        if chart_result and len(chart_result) > 0:
-                            chart_meta = chart_result[0].get("meta", {})
-                            price = chart_meta.get("regularMarketPrice")
-                            prev_close = chart_meta.get("chartPreviousClose") or chart_meta.get("previousClose")
-                            raw_ts = chart_meta.get("regularMarketTime")
+            url = f"{base_url}/{clean_sym}?interval=1d&range=5d"
+            try:
+                resp = client.get(url)
+                if resp.status_code == 200:
+                    data = resp.json()
+                    chart_result = data.get("chart", {}).get("result")
+                    if chart_result and len(chart_result) > 0:
+                        chart_meta = chart_result[0].get("meta", {})
+                        price = chart_meta.get("regularMarketPrice")
+                        prev_close = chart_meta.get("chartPreviousClose") or chart_meta.get("previousClose")
+                        raw_ts = chart_meta.get("regularMarketTime")
 
-                            if price is not None and price > 0:
-                                raw_payload = {
-                                    "index_name": meta["canonical_name"],
-                                    "price": float(price),
-                                    "previous_close": float(prev_close) if prev_close else None,
-                                    "timestamp": raw_ts,
-                                    "source": source_name,
-                                    "exchange": meta["exchange"],
-                                    "currency": "INR"
-                                }
+                        if price is not None and price > 0:
+                            raw_payload = {
+                                "index_name": meta["canonical_name"],
+                                "price": float(price),
+                                "previous_close": float(prev_close) if prev_close else None,
+                                "timestamp": raw_ts,
+                                "source": source_name,
+                                "exchange": meta["exchange"],
+                                "currency": "INR"
+                            }
 
-                                is_valid, validated_data, error = data_validator.validate_and_compute_quote(raw_payload, is_index=True)
-                                if is_valid:
-                                    return validated_data
-                                else:
-                                    logger.warning(f"Validation rejected index {index_name} from {source_name}: {error}")
-                except Exception as e:
-                    logger.debug(f"Endpoint {base_url} failed for {index_name} ({sym}): {e}")
+                            is_valid, validated_data, error = data_validator.validate_and_compute_quote(raw_payload, is_index=True)
+                            if is_valid:
+                                return validated_data
+                            else:
+                                logger.warning(f"Validation rejected index {index_name} from {source_name}: {error}")
+            except Exception as e:
+                logger.debug(f"Endpoint {base_url} failed for {index_name} ({clean_sym}): {e}")
 
         logger.warning(f"All live endpoints exhausted for index {index_name}")
         return None

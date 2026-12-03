@@ -231,6 +231,8 @@ EQUITY_REGISTRY: Dict[str, Dict[str, Any]] = {
 }
 
 class SymbolMapper:
+    _db_meta_cache: Dict[str, Optional[Dict[str, Any]]] = {}
+
     @staticmethod
     def get_index_meta(index_name: str) -> Optional[Dict[str, Any]]:
         clean = index_name.strip().upper()
@@ -246,8 +248,11 @@ class SymbolMapper:
         clean = symbol.strip().upper().replace(".NS", "").replace(".BO", "")
         if clean in EQUITY_REGISTRY:
             return EQUITY_REGISTRY[clean]
+        if clean in SymbolMapper._db_meta_cache:
+            return SymbolMapper._db_meta_cache[clean]
         
         # Check database for this symbol
+        db = None
         try:
             from backend.database import SessionLocal
             from backend.models import Stock
@@ -265,11 +270,13 @@ class SymbolMapper:
                     "currency": "INR",
                     "sector": stock.sector or ""
                 }
-                db.close()
+                SymbolMapper._db_meta_cache[clean] = meta
                 return meta
-            db.close()
         except Exception:
             pass
+        finally:
+            if db is not None:
+                db.close()
 
         return None
 

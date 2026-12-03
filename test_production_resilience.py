@@ -264,7 +264,7 @@ def test_market_closed_behavior():
     assert not session["is_open"]
     assert session["session"] == MarketSessionState.WEEKEND
 
-    freshness = evaluate_freshness(saturday_noon)
+    freshness = evaluate_freshness(saturday_noon, as_of=saturday_noon)
     assert not freshness["is_live"]
     assert freshness["freshness"] == "Market Closed"
 

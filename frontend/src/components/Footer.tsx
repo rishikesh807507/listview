@@ -1,9 +1,11 @@
 import React from 'react';
 import { AlertCircle, Shield } from 'lucide-react';
 
+const CURRENT_YEAR = new Date().getFullYear();
+
 export const Footer: React.FC = () => {
   return (
-    <footer className="bg-white dark:bg-slate-950 border-t border-slate-200 dark:border-slate-850 mt-16 text-slate-600 dark:text-slate-400 text-xs">
+    <footer className="bg-white dark:bg-slate-950 border-t border-slate-200 dark:border-slate-800 mt-16 text-slate-600 dark:text-slate-400 text-xs">
       {/* Statutory Financial Disclaimer Banner */}
       <div className="bg-amber-50/70 dark:bg-amber-950/30 border-b border-amber-200/60 dark:border-amber-900/40 py-3.5 px-4 sm:px-6 lg:px-8">
         <div className="max-w-7xl mx-auto flex items-start gap-3 text-amber-900 dark:text-amber-300 leading-relaxed text-xs">
@@ -70,7 +72,7 @@ export const Footer: React.FC = () => {
         </div>
 
         <div className="mt-8 pt-6 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row items-center justify-between text-[11px] text-slate-400 gap-2">
-          <span>&copy; {new Date().getFullYear()} Listview. Open-source educational software.</span>
+          <span>&copy; {CURRENT_YEAR} Listview. Open-source educational software.</span>
           <span>Core application is self-hosted and uses open-source/free data sources where available.</span>
         </div>
       </div>

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useParams, Link } from 'react-router-dom';
 import { 
   fetchStockDetail, fetchStockHistory, fetchStockHealth, 
   fetchStockStatements, fetchStockPrediction, fetchNews, addToWatchlist 
@@ -109,6 +109,24 @@ export const StockDetail: React.FC = () => {
   }
 
   const stock = stockDetail?.stock;
+  if (!stock) {
+    return (
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-10 text-center space-y-3">
+        <AlertCircle className="w-8 h-8 text-amber-500 mx-auto" />
+        <h2 className="text-base font-bold text-slate-900 dark:text-white">Equity "{symbol}" Not Found</h2>
+        <p className="text-xs text-slate-500 dark:text-slate-400">
+          This symbol could not be located in the NSE/BSE securities master or the backend is unreachable.
+        </p>
+        <Link
+          to="/stocks"
+          className="inline-block px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold"
+        >
+          Browse All Stocks
+        </Link>
+      </div>
+    );
+  }
+
   const hasPrice = isValidNumber(stock?.current_price);
   const hasChange = isValidNumber(stock?.change) && isValidNumber(stock?.change_percent);
   const isUp = hasChange ? Number(stock.change) >= 0 : true;
@@ -117,8 +135,8 @@ export const StockDetail: React.FC = () => {
     <div className="space-y-6">
       {/* Fallback Notice Banner if external live API is degraded */}
       {stockDetail?.notice && (
-        <div className="bg-amber-50 border border-amber-200 text-amber-800 px-4 py-2.5 rounded-xl text-xs flex items-center gap-2">
-          <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+        <div className="bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 text-amber-800 dark:text-amber-300 px-4 py-2.5 rounded-xl text-xs flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
           <span>{stockDetail.notice}</span>
         </div>
       )}
@@ -305,7 +323,7 @@ export const StockDetail: React.FC = () => {
                 {prediction.model_name || 'RandomForest'}
               </div>
               <span className="text-[10px] text-slate-500 dark:text-slate-400">
-                Accuracy: {isValidNumber(prediction.metrics?.walk_forward_accuracy) ? prediction.metrics.walk_forward_accuracy : 'N/A'}
+                Accuracy: {prediction.metrics?.walk_forward_accuracy || 'N/A'}
               </span>
             </div>
 
@@ -319,7 +337,7 @@ export const StockDetail: React.FC = () => {
                 </span>
               </div>
               <span className="text-[10px] text-slate-500 dark:text-slate-400">
-                F1: {isValidNumber(prediction.metrics?.f1_score) ? prediction.metrics.f1_score : 'N/A'} • MAE: {isValidNumber(prediction.metrics?.mae) ? prediction.metrics.mae : 'N/A'}
+                F1: {prediction.metrics?.f1_score || 'N/A'} • MAE: {prediction.metrics?.mae || 'N/A'}
               </span>
             </div>
           </div>
@@ -367,18 +385,18 @@ export const StockDetail: React.FC = () => {
 
         {/* Statement Table */}
         <div className="overflow-x-auto mt-4">
-          <table className="w-full text-xs text-left">
-            <thead className="bg-slate-50 dark:bg-slate-800/50 text-slate-500 dark:text-slate-400 uppercase font-semibold border-b border-slate-100 dark:border-slate-800">
-              <tr>
-                <th className="py-2.5 px-3">Metric (₹ Cr)</th>
-                {(statements?.[statementTab] || []).map((s: any) => (
-                  <th key={s.year} className="py-2.5 px-3 text-right">FY {s.year}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {statements?.[statementTab]?.length > 0 &&
-                Object.keys(statements[statementTab][0].metrics || {}).map((metricKey) => (
+          {statements?.[statementTab]?.length > 0 ? (
+            <table className="w-full text-xs text-left">
+              <thead className="bg-slate-50 dark:bg-slate-800/50 text-slate-500 dark:text-slate-400 uppercase font-semibold border-b border-slate-100 dark:border-slate-800">
+                <tr>
+                  <th className="py-2.5 px-3">Metric (₹ Cr)</th>
+                  {(statements?.[statementTab] || []).map((s: any) => (
+                    <th key={s.year} className="py-2.5 px-3 text-right">FY {s.year}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {Object.keys(statements[statementTab][0].metrics || {}).map((metricKey) => (
                   <tr key={metricKey} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
                     <td className="py-2 px-3 font-medium text-slate-700 dark:text-slate-300 capitalize">
                       {metricKey.replace(/_/g, ' ')}
@@ -392,8 +410,13 @@ export const StockDetail: React.FC = () => {
                     ))}
                   </tr>
                 ))}
-            </tbody>
-          </table>
+              </tbody>
+            </table>
+          ) : (
+            <div className="py-8 text-center text-xs text-slate-400 dark:text-slate-500">
+              No {statementTab.replace('_', ' ')} statements recorded in local database for {stock.symbol} yet.
+            </div>
+          )}
         </div>
       </div>
 

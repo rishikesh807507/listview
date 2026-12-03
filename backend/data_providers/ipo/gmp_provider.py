@@ -25,7 +25,7 @@ class GMPProvider:
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
             "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         }
-        self.timeout = 10.0
+        self.timeout = httpx.Timeout(5.0, connect=2.5)
 
     def fetch_live_gmp_table(self) -> List[Dict[str, Any]]:
         """
@@ -168,7 +168,7 @@ class GMPProvider:
             return None
 
         try:
-            with httpx.Client(headers=self.headers, timeout=12.0, follow_redirects=True) as client:
+            with httpx.Client(headers=self.headers, timeout=httpx.Timeout(6.0, connect=2.5), follow_redirects=True) as client:
                 resp = client.get(url)
                 if resp.status_code != 200:
                     return results
